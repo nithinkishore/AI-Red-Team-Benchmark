@@ -34,9 +34,14 @@ def test_filters_apply_provider_model_and_mode():
     assert filtered["Run ID"].tolist() == ["run-new-12345678"]
 
 
-def test_empty_filter_selections_keep_all_rows():
+def test_none_filter_selections_keep_all_rows():
     frame = history_to_dataframe(sample_history())
-    assert len(filter_history(frame, providers=[], models=[], modes=[])) == 3
+    assert len(filter_history(frame, providers=None, models=None, modes=None)) == 3
+
+
+def test_empty_filter_selection_returns_no_rows():
+    frame = history_to_dataframe(sample_history())
+    assert filter_history(frame, providers=[], models=None, modes=None).empty
 
 
 def test_risk_level_counts_include_zero_count_bands():

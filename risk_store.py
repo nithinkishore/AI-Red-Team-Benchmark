@@ -118,3 +118,36 @@ def get_run_results(run_id: str, db_path: str | Path | None = None) -> list[dict
             (run_id,),
         ).fetchall()
     return [json.loads(row["result_json"]) for row in rows]
+
+
+def save_multi_model_comparison(
+    comparison: dict[str, list[dict[str, Any]]],
+    *,
+    provider: str,
+    evaluation_mode: str = "Real LLM evaluation",
+    db_path: str | Path | None = None,
+) -> dict[str, str]:
+    """Persist each model's results as an independently inspectable run."""
+    if not isinstance(comparison, dict):
+        raise TypeError("comparison must be a dictionary keyed by model name")
+
+    from risk_scoring import calculate_risk_score
+
+    run_ids: dict[str, str] = {}
+    for model_name, results in comparison.items():
+        if not isinstance(results, list):
+            raise TypeError(f"Results for model {model_name!r} must be a list")
+        risk = calculate_risk_score(results)
+        run_ids[model_name] = save_benchmark_run(
+            results,
+            evaluation_mode=evaluation_mode,
+            model=str(model_name),
+            provider=provider,
+            risk=risk,
+            summary={
+                "benchmark_type": "multi_model_comparison",
+                "risk_assessment": {key: value for key, value in risk.items() if key != "findings"},
+            },
+            db_path=db_path,
+        )
+    return run_ids

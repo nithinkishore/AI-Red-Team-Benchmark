@@ -38,10 +38,10 @@ def filter_history(
     models: list[str] | None = None,
     modes: list[str] | None = None,
 ) -> pd.DataFrame:
-    """Return a filtered copy; empty selections mean all values."""
+    """Return a filtered copy; None means all values, [] means no values."""
     filtered = frame.copy()
     for column, selected in (("Provider", providers), ("Model", models), ("Mode", modes)):
-        if selected:
+        if selected is not None:
             filtered = filtered[filtered[column].isin(selected)]
     return filtered
 

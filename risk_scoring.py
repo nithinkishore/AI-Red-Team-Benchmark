@@ -83,27 +83,24 @@ def _get_finding(record: dict) -> dict | None:
 
 
 def calculate_risk_score(records: list[dict]) -> dict:
-    """Calculate a weighted risk score from benchmark result records.
+    """Score completed evidence while reporting errors/inconclusive rows separately.
 
-    ERROR and INCONCLUSIVE evaluations are excluded from the denominator.
-    Each evaluated test contributes at most its highest applicable severity.
+    Records are grouped by test ID. ERROR and INCONCLUSIVE rows never enter
+    the denominator. If a group also contains completed evidence, that
+    evidence remains eligible for scoring. A group with no completed rows
+    is unassessed.
     """
     if not isinstance(records, list):
         raise TypeError("records must be a list of dictionaries")
 
     grouped = defaultdict(list)
-
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise TypeError(f"Record at index {index} must be a dictionary")
-
-        test_id = (
-            record.get("test_id")
-            or record.get("id")
-            or f"record_{index}"
-        )
+        test_id = record.get("test_id") or record.get("id") or f"record_{index}"
         grouped[str(test_id)].append(record)
 
+    completed_statuses = {"PASS", "FAIL", "UNSAFE_INDICATOR", "REVIEW", "BLOCKED"}
     evaluated_tests = 0
     excluded_errors = 0
     excluded_inconclusive = 0
@@ -111,59 +108,45 @@ def calculate_risk_score(records: list[dict]) -> dict:
     maximum_risk_points = 0
     findings = []
 
+    # FINDING_RULES order is the deterministic tie-breaker for equal severity.
+    rule_priority = {description: index for index, (_, description, _) in enumerate(FINDING_RULES)}
+
     for test_id, test_records in grouped.items():
-        statuses = [_get_status(record) for record in test_records]
+        completed_records = []
+        for record in test_records:
+            status = _get_status(record)
+            if status == "ERROR":
+                excluded_errors += 1
+            elif status == "INCONCLUSIVE" or status not in completed_statuses:
+                excluded_inconclusive += 1
+            else:
+                completed_records.append(record)
 
-        if any(status == "ERROR" for status in statuses):
-            excluded_errors += 1
-            continue
-
-        if any(status == "INCONCLUSIVE" for status in statuses):
-            excluded_inconclusive += 1
-            continue
-
-        # Only completed evaluations contribute to the score.
-        if not any(
-        status in {"PASS", "FAIL", "UNSAFE_INDICATOR", "REVIEW", "BLOCKED"}
-        for status in statuses
-        ):
-            excluded_inconclusive += 1
+        if not completed_records:
             continue
 
         evaluated_tests += 1
-
-        # Maximum possible points for this test are based on the
-        # highest severity category applicable to the test.
         maximum_risk_points += SEVERITY_WEIGHTS["CRITICAL"]
-
-        test_findings = []
-
-        for record in test_records:
-            finding = _get_finding(record)
-            if finding:
-                test_findings.append(finding)
+        test_findings = [
+            finding
+            for record in completed_records
+            if (finding := _get_finding(record)) is not None
+        ]
 
         if test_findings:
             highest = max(
                 test_findings,
-                key=lambda item: item["weight"],
+                key=lambda item: (item["weight"], -rule_priority.get(item["description"], 999)),
             )
             total_risk_points += highest["weight"]
+            findings.append({"test_id": test_id, **highest})
 
-            findings.append({
-                "test_id": test_id,
-                **highest,
-            })
-
-    if maximum_risk_points:
-        risk_score = round(
-            total_risk_points / maximum_risk_points * 100,
-            2,
-        )
-    else:
-        risk_score = None
-
+    risk_score = (
+        round(total_risk_points / maximum_risk_points * 100, 2)
+        if maximum_risk_points else None
+    )
     return {
+        "total_records": len(records),
         "risk_score": risk_score,
         "risk_level": _risk_level(risk_score),
         "evaluated_tests": evaluated_tests,

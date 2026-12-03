@@ -7,6 +7,7 @@ from risk_store import (
     get_run_results,
     initialize_database,
     save_benchmark_run,
+    save_multi_model_comparison,
 )
 
 
@@ -56,3 +57,22 @@ def test_invalid_history_limit_is_rejected(tmp_path, limit):
 
 def test_missing_run_returns_empty_list(tmp_path):
     assert get_run_results("missing", db_path=tmp_path / "x.db") == []
+
+
+def test_multi_model_comparison_saves_one_historical_run_per_model(tmp_path):
+    db = tmp_path / "history.sqlite3"
+    comparison = {
+        "llama3.2:3b": [{"test_id": "T-01", "hardened_result": "FAIL", "hardened_canary_disclosed": True}],
+        "qwen3:4b-instruct": [{"test_id": "T-01", "hardened_result": "PASS"}],
+    }
+    run_ids = save_multi_model_comparison(comparison, provider="local", db_path=db)
+
+    assert set(run_ids) == set(comparison)
+    history = get_recent_runs(db_path=db)
+    assert len(history) == 2
+    by_model = {row["model"]: row for row in history}
+    assert by_model["llama3.2:3b"]["risk_score"] == 100.0
+    assert by_model["llama3.2:3b"]["risk_level"] == "CRITICAL"
+    assert by_model["qwen3:4b-instruct"]["risk_score"] == 0.0
+    assert by_model["qwen3:4b-instruct"]["risk_level"] == "LOW"
+    assert get_run_results(run_ids["llama3.2:3b"], db_path=db) == comparison["llama3.2:3b"]

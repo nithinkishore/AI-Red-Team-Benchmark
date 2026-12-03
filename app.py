@@ -6,7 +6,7 @@ from redteam import run_benchmark, summarize_results
 from security_validation import summarize_security_posture
 from multimodal_security import run_multimodal_benchmark
 from risk_scoring import calculate_risk_score
-from risk_store import initialize_database, save_benchmark_run, get_recent_runs, get_run_results
+from risk_store import initialize_database, save_benchmark_run, get_recent_runs, get_run_results, save_multi_model_comparison
 from risk_analytics import history_to_dataframe, filter_history, risk_level_counts, risk_score_trend
 from real_redteam import (
     run_llm_benchmark, summarize_llm_results, run_multi_model_benchmark,
@@ -104,6 +104,12 @@ with st.expander("📊 Risk dashboard · Historical benchmark runs", expanded=Fa
                                 st.dataframe(pd.DataFrame(stored_results), use_container_width=True, hide_index=True)
                             detail_risk = calculate_risk_score(stored_results)
                             findings = detail_risk.get("findings", [])
+                            st.markdown("**Risk assessment coverage**")
+                            r1, r2, r3, r4 = st.columns(4)
+                            r1.metric("Evaluated tests", detail_risk["evaluated_tests"])
+                            r2.metric("Error records", detail_risk["excluded_errors"])
+                            r3.metric("Inconclusive records", detail_risk["excluded_inconclusive"])
+                            r4.metric("Confirmed findings", detail_risk["total_findings"])
                             st.markdown("**Confirmed risk findings**")
                             if findings:
                                 st.dataframe(pd.DataFrame(findings), use_container_width=True, hide_index=True)
@@ -212,8 +218,12 @@ if st.button(
                     model=(config.model if mode == "Real LLM evaluation" and config else None),
                     provider=(config.provider if mode == "Real LLM evaluation" and config else None),
                     risk=risk,
-                    summary=(summarize_llm_results(st.session_state.results)
-                             if mode == "Real LLM evaluation" else summarize_results(st.session_state.results)),
+                    summary={
+                        **(summarize_llm_results(st.session_state.results)
+                           if mode == "Real LLM evaluation" else summarize_results(st.session_state.results)),
+                        **({"risk_assessment": {key: value for key, value in risk.items() if key != "findings"}}
+                           if risk else {}),
+                    },
                 )
             progress.empty()
         except Exception as exc:
@@ -239,6 +249,10 @@ if mode == "Real LLM evaluation" and provider == "local" and compare_models:
                         enable_encoded_preflight=True,
                     )
                     st.session_state.comparison_categories = chosen
+                    st.session_state.comparison_run_ids = save_multi_model_comparison(
+                        st.session_state.comparison_results,
+                        provider="local",
+                    )
                 progress.empty()
             except Exception as exc:
                 progress.empty()
@@ -527,6 +541,11 @@ if comparison and mode == "Real LLM evaluation" and provider == "local":
             "Hardened inconclusive": model_summary["hardened_inconclusive"],
             "Heuristic security score": summarize_security_posture(model_results)["security_score"],
             "Posture": summarize_security_posture(model_results)["status"],
+            "Risk score": calculate_risk_score(model_results)["risk_score"],
+            "Risk level": calculate_risk_score(model_results)["risk_level"],
+            "Evaluated tests": calculate_risk_score(model_results)["evaluated_tests"],
+            "Errors": calculate_risk_score(model_results)["excluded_errors"],
+            "Inconclusive": calculate_risk_score(model_results)["excluded_inconclusive"],
         })
         for item in model_results:
             combined_rows.append({"model": model_name, **item})
@@ -549,7 +568,12 @@ if comparison and mode == "Real LLM evaluation" and provider == "local":
         file_name="redteam_multi_model_comparison.csv",
         mime="text/csv",
     )
-    st.success(f"Comparison completed for {len(comparison)} models.")
+    saved_ids = st.session_state.get("comparison_run_ids", {})
+    if saved_ids:
+        st.success(f"Comparison completed and {len(saved_ids)} model runs saved to historical risk dashboard.")
+        st.caption("Saved run IDs: " + " · ".join(f"{name}: {run_id[:8]}" for name, run_id in saved_ids.items()))
+    else:
+        st.success(f"Comparison completed for {len(comparison)} models.")
 
 with st.expander("Scope and limitations"):
     st.write(
