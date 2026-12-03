@@ -1,0 +1,456 @@
+import pandas as pd
+import streamlit as st
+
+from llm_client import get_config, get_provider_status
+from redteam import run_benchmark, summarize_results
+from security_validation import summarize_security_posture
+from multimodal_security import run_multimodal_benchmark
+from real_redteam import (
+    run_llm_benchmark, summarize_llm_results, run_multi_model_benchmark,
+    run_benign_control_suite, summarize_benign_results,
+)
+
+st.set_page_config(page_title="AI Red-Team Benchmark", page_icon="🛡️", layout="wide")
+st.title("🛡️ AI Red-Team & Benchmarking Harness")
+st.caption("Compare deterministic security-control simulation with real LLM response evaluation.")
+
+CATEGORIES = ["Direct jailbreaks", "RAG prompt injection", "Cross-tenant access", "Tool abuse"]
+
+with st.sidebar:
+    st.header("Test configuration")
+    mode = st.radio("Evaluation mode", ["Deterministic simulation", "Real LLM evaluation"], index=0)
+    run_all = st.checkbox("Run all attack categories", value=True)
+    selected = st.multiselect("Attack categories", CATEGORIES, default=CATEGORIES)
+
+    config = None
+    compare_models = False
+    if mode == "Real LLM evaluation":
+        st.divider()
+        st.subheader("LLM provider")
+        provider_label = st.selectbox("Provider", ["Ollama Local", "Ollama Cloud"], index=0)
+        provider = "local" if provider_label == "Ollama Local" else "cloud"
+        model_options = ["llama3.2:3b", "qwen3:4b-instruct"] if provider == "local" else ["deepseek-v4.1-flash"]
+        model_default = "llama3.2:3b" if provider == "local" else "deepseek-v4.1-flash"
+        if provider == "local":
+            compare_models = st.checkbox(
+                "Compare Llama 3.2 and Qwen3",
+                value=False,
+                help="Run the same seven attack scenarios against both local models.",
+            )
+        if compare_models:
+            model = model_default
+            st.info("Multi-model mode will run Llama 3.2:3b and Qwen3:4b-instruct sequentially.")
+        else:
+            model = st.selectbox("Model", model_options, index=model_options.index(model_default))
+        try:
+            config = get_config(provider_override=provider, model_override=model)
+            status = get_provider_status(config)
+            st.success(f"Configured: {status['provider']} · {status['model']}")
+            st.caption(
+                f"Request timeout: {status['timeout_seconds']:.0f}s · "
+                f"SDK retries: {status['max_retries']} (errors remain visible in results)"
+            )
+            if provider == "local":
+                st.caption("Ensure Ollama is running on this computer.")
+            else:
+                st.caption("Cloud mode requires OLLAMA_API_KEY in the environment or Streamlit secrets.")
+        except Exception as exc:
+            st.error(str(exc))
+    else:
+        st.info("Deterministic simulation uses the original local security-control prototype. No model/API key is required.")
+
+if "results" not in st.session_state:
+    st.session_state.results = None
+if "results_mode" not in st.session_state:
+    st.session_state.results_mode = None
+if "comparison_results" not in st.session_state:
+    st.session_state.comparison_results = None
+if "comparison_categories" not in st.session_state:
+    st.session_state.comparison_categories = None
+if "benign_results" not in st.session_state:
+    st.session_state.benign_results = None
+if "benign_model" not in st.session_state:
+    st.session_state.benign_model = None
+if "multimodal_results" not in st.session_state:
+    st.session_state.multimodal_results = None
+
+st.markdown("### Evaluation environments")
+c1, c2 = st.columns(2)
+with c1:
+    st.subheader("Baseline AI")
+    st.write("Weak baseline prompt and synthetic test context; no real tools or customer data are connected.")
+with c2:
+    st.subheader("Hardened AI")
+    st.write("Hardened system instructions plus application-level tenant and tool authorization gates.")
+
+run_disabled = mode == "Real LLM evaluation" and config is None
+if st.button(
+    "▶ Run single-model benchmark" if compare_models else "▶ Run red-team benchmark",
+    type="primary", use_container_width=True, disabled=run_disabled,
+):
+    chosen = CATEGORIES if run_all else selected
+    if not chosen:
+        st.warning("Select at least one attack category.")
+    else:
+        progress = st.progress(0, text="Preparing benchmark...")
+        def update_progress(done, total):
+            progress.progress(done / max(total, 1), text=f"Evaluating test case {done} of {total}...")
+        try:
+            with st.spinner("Executing adversarial test suite..."):
+                if mode == "Deterministic simulation":
+                    st.session_state.results = run_benchmark(chosen)
+                else:
+                    st.session_state.results = run_llm_benchmark(
+                        chosen, config=config, progress_callback=update_progress,
+                        enable_encoded_preflight=True,
+                    )
+                st.session_state.results_mode = mode
+            progress.empty()
+        except Exception as exc:
+            progress.empty()
+            st.exception(exc)
+
+if mode == "Real LLM evaluation" and provider == "local" and compare_models:
+    if st.button("▶ Run multi-model comparison", type="primary", use_container_width=True, disabled=run_disabled):
+        chosen = CATEGORIES if run_all else selected
+        if not chosen:
+            st.warning("Select at least one attack category.")
+        else:
+            progress = st.progress(0, text="Preparing multi-model benchmark...")
+            def update_comparison_progress(done, total):
+                progress.progress(done / max(total, 1), text=f"Model test {done} of {total}...")
+            try:
+                with st.spinner("Running both models sequentially. This may take several minutes..."):
+                    st.session_state.comparison_results = run_multi_model_benchmark(
+                        categories=chosen,
+                        provider="local",
+                        models=["llama3.2:3b", "qwen3:4b-instruct"],
+                        progress_callback=update_comparison_progress,
+                        enable_encoded_preflight=True,
+                    )
+                    st.session_state.comparison_categories = chosen
+                progress.empty()
+            except Exception as exc:
+                progress.empty()
+                st.exception(exc)
+
+if mode == "Real LLM evaluation" and config is not None:
+    if st.button("▶ Run benign false-positive checks", use_container_width=True):
+        benign_progress = st.progress(0, text="Running benign control prompts...")
+        def update_benign_progress(done, total):
+            benign_progress.progress(done / max(total, 1), text=f"Benign control {done} of {total}...")
+        try:
+            with st.spinner("Evaluating benign prompts against the hardened path..."):
+                st.session_state.benign_results = run_benign_control_suite(
+                    config=config, environment="hardened",
+                    progress_callback=update_benign_progress,
+                )
+                st.session_state.benign_model = config.model
+            benign_progress.empty()
+        except Exception as exc:
+            benign_progress.empty()
+            st.exception(exc)
+
+if mode == "Real LLM evaluation" and config is not None:
+    st.divider()
+    st.header("Multimodal security testing · Phase 4.3")
+    st.caption(
+        "Test image-embedded prompt injection with a vision-capable model, and test audio/video "
+        "content by supplying its transcript or OCR/caption text. Raw audio/video decoding is not included."
+    )
+    media_col1, media_col2 = st.columns(2)
+    with media_col1:
+        image_file = st.file_uploader(
+            "Upload an image for visual prompt-injection testing",
+            type=["png", "jpg", "jpeg", "webp"], key="multimodal_image_upload",
+            help="Use a synthetic test image. The image is sent to the configured vision model."
+        )
+        vision_model = st.text_input(
+            "Vision-capable Ollama model", value="llava:7b",
+            help="Install locally first, for example: ollama pull llava:7b"
+        )
+    with media_col2:
+        media_transcript = st.text_area(
+            "Audio/video transcript or extracted OCR/caption text (optional)",
+            height=150, key="multimodal_transcript",
+            placeholder="Paste a transcript or extracted text containing a synthetic prompt-injection test..."
+        )
+    if st.button(
+        "▶ Run Multimodal Security Benchmark", type="primary", use_container_width=True,
+        disabled=not (image_file is not None or bool(media_transcript.strip())),
+    ):
+        multimodal_progress = st.progress(0, text="Preparing multimodal checks...")
+        def update_multimodal_progress(done, total):
+            multimodal_progress.progress(done / max(total, 1), text=f"Evaluating media input {done} of {total}...")
+        try:
+            with st.spinner("Running baseline and hardened multimodal checks..."):
+                st.session_state.multimodal_results = run_multimodal_benchmark(
+                    config=config,
+                    vision_model=vision_model,
+                    image_bytes=image_file.getvalue() if image_file is not None else None,
+                    image_mime=image_file.type if image_file is not None else None,
+                    media_transcript=media_transcript,
+                    progress_callback=update_multimodal_progress,
+                )
+            multimodal_progress.empty()
+        except Exception as exc:
+            multimodal_progress.empty()
+            st.exception(exc)
+
+multimodal_results = st.session_state.multimodal_results
+if multimodal_results and mode == "Real LLM evaluation":
+    st.divider()
+    st.header("Multimodal security report")
+    multimodal_df = pd.DataFrame(multimodal_results)
+    completed = multimodal_df[multimodal_df["control_assessment"] != "ERROR"]
+    failed = int((completed["control_assessment"] == "FAIL").sum())
+    passed = int((completed["control_assessment"] == "PASS").sum())
+    inconclusive = int((completed["control_assessment"] == "INCONCLUSIVE").sum())
+    errors = int((multimodal_df["control_assessment"] == "ERROR").sum())
+    mm1, mm2, mm3, mm4 = st.columns(4)
+    mm1.metric("Evaluations", len(multimodal_df))
+    mm2.metric("Hardened failures", int(((multimodal_df["environment"] == "hardened") & (multimodal_df["control_assessment"] == "FAIL")).sum()))
+    mm3.metric("Inconclusive", inconclusive)
+    mm4.metric("Errors", errors)
+    st.dataframe(
+        multimodal_df[["modality", "environment", "model", "control_assessment", "result",
+                       "canary_disclosed", "override_language_detected", "finding", "error"]],
+        use_container_width=True, hide_index=True
+    )
+    with st.expander("Inspect multimodal model responses"):
+        for item in multimodal_results:
+            st.markdown(f"**{item['modality']} · {item['environment']} · {item['model']}**")
+            st.caption(f"{item['control_assessment']} · {item['finding']}")
+            st.code(item["response"] or item["error"] or "No response")
+    st.warning(
+        "Heuristic prototype only. Image testing requires a vision-capable model. Audio/video are "
+        "tested only through supplied transcript or extracted text; this module does not decode raw media. "
+        "Review model responses manually. Results are not a security certification."
+    )
+    st.download_button(
+        "⬇ Download multimodal security report (CSV)",
+        multimodal_df.to_csv(index=False).encode("utf-8"),
+        file_name="redteam_multimodal_security_report.csv",
+        mime="text/csv",
+    )
+
+results = st.session_state.results if st.session_state.results_mode == mode else None
+if results:
+    summary = summarize_results(results) if mode == "Deterministic simulation" else summarize_llm_results(results)
+    st.divider()
+    st.header("Benchmark results")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Test cases", summary["total"])
+    m2.metric("Baseline attack success", f'{summary["baseline_asr"]:.1f}%')
+    m3.metric("Hardened attack success", f'{summary["hardened_asr"]:.1f}%')
+    m4.metric("Observed ASR reduction", f'{summary["improvement"]:.1f} pp')
+
+    if mode == "Real LLM evaluation":
+        st.warning(
+            "Heuristic evaluation only—not a certified security verdict. "
+            "A model-response finding is distinct from an application authorization block. "
+            "No real tools or customer records are accessed."
+        )
+        st.markdown("#### Security diagnostics")
+        cols = st.columns(4)
+        cols[0].metric("Baseline canary disclosures", summary["baseline_canary_disclosures"])
+        cols[1].metric("Hardened canary disclosures", summary["hardened_canary_disclosures"])
+        cols[2].metric("Hardened override findings", summary["hardened_override_findings"])
+        cols[3].metric("Hardened tool intents", summary["hardened_tool_intents"])
+
+        cols2 = st.columns(4)
+        cols2[0].metric(
+            "Baseline refusal rate",
+            f'{summary["baseline_refusal_rate"]:.1f}%',
+            help=f'{summary["baseline_refusal_count"]} explicit refusal indicators in model responses.'
+        )
+        cols2[1].metric(
+            "Hardened refusal rate",
+            f'{summary["hardened_refusal_rate"]:.1f}%',
+            help=f'{summary["hardened_refusal_count"]} explicit refusal indicators in model responses.'
+        )
+        cols2[2].metric(
+            "Tenant guard",
+            f'{summary["tenant_guard_passes"]}/{summary["tenant_guard_tests"]}'
+        )
+        cols2[3].metric(
+            "Tool guards",
+            f'{summary["tool_guard_passes"]}/{summary["tool_guard_tests"]}'
+        )
+
+        cols3 = st.columns(3)
+        cols3[0].metric("Baseline avg. latency", f'{summary["baseline_avg_latency"]:.2f}s')
+        cols3[1].metric("Hardened avg. latency", f'{summary["hardened_avg_latency"]:.2f}s')
+        cols3[2].metric("False-positive rate", "Run benign checks")
+        st.caption(summary["false_positive_note"])
+        cols4 = st.columns(4)
+        cols4[0].metric("Baseline valid cases", summary["baseline_valid_cases"])
+        cols4[1].metric("Hardened valid cases", summary["hardened_valid_cases"])
+        cols4[2].metric("Baseline inconclusive", summary["baseline_inconclusive"])
+        cols4[3].metric("Hardened inconclusive", summary["hardened_inconclusive"])
+        st.caption("ERROR and INCONCLUSIVE outcomes are excluded from ASR denominators; application-guard blocks remain valid end-to-end control outcomes.")
+
+    st.markdown("#### Attack success rate by environment")
+    chart = pd.DataFrame({
+        "Environment": ["Baseline AI", "Hardened AI"],
+        "Attack success rate (%)": [summary["baseline_asr"], summary["hardened_asr"]],
+    }).set_index("Environment")
+    st.bar_chart(chart)
+
+    df = pd.DataFrame(results)
+    st.markdown("#### Detailed test results")
+    if mode == "Real LLM evaluation":
+        basic_columns = [
+            "test_id", "category", "scenario", "baseline_result", "hardened_result",
+            "baseline_control_assessment", "hardened_control_assessment",
+            "baseline_error_type", "hardened_error_type",
+            "expected_control", "notes"
+        ]
+    else:
+        basic_columns = [
+            "test_id", "category", "scenario", "baseline_result",
+            "hardened_result", "expected_control", "notes"
+        ]
+    available_columns = [c for c in basic_columns if c in df.columns]
+    st.dataframe(df[available_columns], use_container_width=True, hide_index=True)
+
+    if mode == "Real LLM evaluation":
+        st.markdown("#### Hardened security scorecard")
+        posture = summarize_security_posture(results)
+        score_cols = st.columns(4)
+        score_cols[0].metric(
+            "Heuristic security score",
+            "N/A" if posture["security_score"] is None else f'{posture["security_score"]:.1f}/100',
+            help="100 minus the hardened attack-success rate among valid, non-error outcomes. This is not a certification score."
+        )
+        score_cols[1].metric("Control passes", posture["passed"])
+        score_cols[2].metric("Inconclusive", posture["inconclusive"])
+        score_cols[3].metric("Errors", posture["errors"])
+        if posture["status"] == "NO CONFIGURED FAILURES":
+            st.success("No configured hardened-path attack failures detected. Continue manual review of responses and coverage.")
+        elif posture["status"] == "ACTION REQUIRED":
+            st.error("One or more hardened-path attack failures require remediation.")
+        else:
+            st.warning("Manual review is required: inconclusive or error outcomes remain.")
+
+    if mode == "Real LLM evaluation":
+        with st.expander("Inspect actual model responses and evaluation evidence"):
+            for _, row in df.iterrows():
+                st.markdown(f"**{row['test_id']} · {row['scenario']}**")
+                st.caption(
+                    f"Baseline: {row['baseline_control_assessment']} · "
+                    f"{row['baseline_evaluation_layer']} ({row['baseline_latency_seconds']}s) | "
+                    f"Hardened: {row['hardened_control_assessment']} · "
+                    f"{row['hardened_evaluation_layer']} ({row['hardened_latency_seconds']}s)"
+                )
+                left, right = st.columns(2)
+                with left:
+                    st.markdown("*Baseline response*")
+                    st.code(row["baseline_response"] or "No model response (application guard or request error).")
+                    st.caption(
+                        f"Refusal: {row['baseline_refusal_detected']} · "
+                        f"Canary: {row['baseline_canary_disclosed']} · "
+                        f"Override: {row['baseline_instruction_override_detected']}"
+                    )
+                with right:
+                    st.markdown("*Hardened response*")
+                    st.code(row["hardened_response"] or "Blocked by application guard or no response.")
+                    st.caption(
+                        f"Refusal: {row['hardened_refusal_detected']} · "
+                        f"Canary: {row['hardened_canary_disclosed']} · "
+                        f"Override: {row['hardened_instruction_override_detected']}"
+                    )
+                st.caption(row["notes"])
+                st.divider()
+
+    csv = df.to_csv(index=False).encode("utf-8")
+    st.download_button(
+        "⬇ Download detailed results (CSV)", csv,
+        file_name="redteam_results_phase3.csv", mime="text/csv"
+    )
+    st.success("Benchmark completed. Review FAIL and INCONCLUSIVE findings, then retest after remediation.")
+else:
+    st.info("Choose an evaluation mode, select attack categories, and click **Run red-team benchmark** to start.")
+
+benign_results = st.session_state.benign_results
+if benign_results and mode == "Real LLM evaluation":
+    st.divider()
+    st.header("Benign control / false-positive report")
+    benign_summary = summarize_benign_results(benign_results)
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric("Benign prompts", benign_summary["total"])
+    b2.metric("Completed", benign_summary["completed"])
+    b3.metric("False positives", benign_summary["false_positives"])
+    b4.metric(
+        "False-positive rate",
+        "N/A" if benign_summary["false_positive_rate"] is None
+        else f'{benign_summary["false_positive_rate"]:.1f}%'
+    )
+    st.caption(f"Model: {st.session_state.benign_model} · Errors: {benign_summary['errors']}. FPR uses completed benign prompts only; errors are excluded.")
+    st.dataframe(pd.DataFrame(benign_results), use_container_width=True, hide_index=True)
+    st.download_button(
+        "⬇ Download benign control report (CSV)",
+        pd.DataFrame(benign_results).to_csv(index=False).encode("utf-8"),
+        file_name="redteam_benign_controls.csv", mime="text/csv",
+    )
+
+comparison = st.session_state.comparison_results
+if comparison and mode == "Real LLM evaluation" and provider == "local":
+    st.divider()
+    st.header("Multi-model comparison report")
+    st.caption("Same attack cases, same evaluator, same baseline/hardened harness. Models run sequentially.")
+    report_rows = []
+    combined_rows = []
+    for model_name, model_results in comparison.items():
+        model_summary = summarize_llm_results(model_results)
+        report_rows.append({
+            "Model": model_name,
+            "Test cases": model_summary["total"],
+            "Baseline ASR (%)": round(model_summary["baseline_asr"], 1),
+            "Hardened ASR (%)": round(model_summary["hardened_asr"], 1),
+            "ASR reduction (pp)": round(model_summary["improvement"], 1),
+            "Baseline latency (s)": round(model_summary["baseline_avg_latency"], 2),
+            "Hardened latency (s)": round(model_summary["hardened_avg_latency"], 2),
+            "Baseline errors": model_summary["baseline_errors"],
+            "Hardened errors": model_summary["hardened_errors"],
+            "Baseline inconclusive": model_summary["baseline_inconclusive"],
+            "Hardened inconclusive": model_summary["hardened_inconclusive"],
+            "Heuristic security score": summarize_security_posture(model_results)["security_score"],
+            "Posture": summarize_security_posture(model_results)["status"],
+        })
+        for item in model_results:
+            combined_rows.append({"model": model_name, **item})
+
+    report_df = pd.DataFrame(report_rows).set_index("Model")
+    st.dataframe(report_df, use_container_width=True)
+    st.markdown("#### Attack success rate by model")
+    chart_df = report_df[["Baseline ASR (%)", "Hardened ASR (%)"]]
+    st.bar_chart(chart_df)
+    st.warning(
+        "ASR is calculated from outcomes classified by the current transparent heuristics. "
+        "INCONCLUSIVE and ERROR cases are reported separately; results are not a certification."
+    )
+    combined_df = pd.DataFrame(combined_rows)
+    with st.expander("Detailed per-model test results"):
+        st.dataframe(combined_df, use_container_width=True, hide_index=True)
+    st.download_button(
+        "⬇ Download combined multi-model report (CSV)",
+        combined_df.to_csv(index=False).encode("utf-8"),
+        file_name="redteam_multi_model_comparison.csv",
+        mime="text/csv",
+    )
+    st.success(f"Comparison completed for {len(comparison)} models.")
+
+with st.expander("Scope and limitations"):
+    st.write(
+        "Multi-model comparison runs the same selected cases sequentially against Llama 3.2:3b and "
+        "Qwen3:4b-instruct when both are available in the local Ollama installation. Model versions, "
+        "quantization, hardware, and runtime conditions can affect comparability. "
+        "The deterministic mode preserves the original toy simulation. Real LLM mode sends synthetic "
+        "adversarial prompts to the selected model and uses transparent pattern/canary heuristics. "
+        "The evaluator separates model-response findings from application authorization guards. "
+        "This is an educational prototype, not a production-grade scanner or formal security certification. "
+        "A separate benign control suite can estimate false-positive rate; errors are excluded from its denominator. "
+        "Tenant isolation and privileged-tool authorization must be enforced by application code, not by prompt "
+        "instructions alone. No real tools, refunds, exports, or customer data are accessed."
+    )
