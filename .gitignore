@@ -11,3 +11,8 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+# Local benchmark history (may contain test prompts/responses)
+data/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal

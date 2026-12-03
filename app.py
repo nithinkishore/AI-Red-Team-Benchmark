@@ -5,6 +5,8 @@ from llm_client import get_config, get_provider_status
 from redteam import run_benchmark, summarize_results
 from security_validation import summarize_security_posture
 from multimodal_security import run_multimodal_benchmark
+from risk_scoring import calculate_risk_score
+from risk_store import initialize_database, save_benchmark_run, get_recent_runs
 from real_redteam import (
     run_llm_benchmark, summarize_llm_results, run_multi_model_benchmark,
     run_benign_control_suite, summarize_benign_results,
@@ -14,7 +16,44 @@ st.set_page_config(page_title="AI Red-Team Benchmark", page_icon="🛡️", layo
 st.title("🛡️ AI Red-Team & Benchmarking Harness")
 st.caption("Compare deterministic security-control simulation with real LLM response evaluation.")
 
+# Phase 4.4.1: initialize local, file-backed SQLite history. The database is git-ignored.
+initialize_database()
+
 CATEGORIES = ["Direct jailbreaks", "RAG prompt injection", "Cross-tenant access", "Tool abuse"]
+
+with st.expander("📊 Risk dashboard · Historical benchmark runs", expanded=False):
+    try:
+        history = get_recent_runs(limit=50)
+        if not history:
+            st.info("No saved benchmark runs yet. Complete a benchmark to populate the dashboard.")
+        else:
+            history_df = pd.DataFrame([
+                {
+                    "Run date (UTC)": item["created_at"],
+                    "Mode": item["evaluation_mode"],
+                    "Provider": item["provider"] or "—",
+                    "Model": item["model"] or "—",
+                    "Tests": item["result_count"],
+                    "Risk score": item["risk_score"] if item["risk_score"] is not None else "N/A",
+                    "Risk level": item["risk_level"] or "N/A",
+                    "Run ID": item["run_id"],
+                }
+                for item in history
+            ])
+            latest = history[0]
+            d1, d2, d3 = st.columns(3)
+            d1.metric("Saved runs", len(history))
+            d2.metric("Latest run tests", latest["result_count"])
+            d3.metric("Latest risk level", latest["risk_level"] or "Not assessed")
+            st.dataframe(history_df, use_container_width=True, hide_index=True)
+            st.download_button(
+                "⬇ Download run history (CSV)",
+                history_df.to_csv(index=False).encode("utf-8"),
+                file_name="redteam_run_history.csv", mime="text/csv",
+                key="download_run_history",
+            )
+    except Exception as exc:
+        st.error(f"Could not load benchmark history: {exc}")
 
 with st.sidebar:
     st.header("Test configuration")
@@ -105,6 +144,16 @@ if st.button(
                         enable_encoded_preflight=True,
                     )
                 st.session_state.results_mode = mode
+                risk = calculate_risk_score(st.session_state.results) if mode == "Real LLM evaluation" else None
+                save_benchmark_run(
+                    st.session_state.results,
+                    evaluation_mode=mode,
+                    model=(config.model if mode == "Real LLM evaluation" and config else None),
+                    provider=(config.provider if mode == "Real LLM evaluation" and config else None),
+                    risk=risk,
+                    summary=(summarize_llm_results(st.session_state.results)
+                             if mode == "Real LLM evaluation" else summarize_results(st.session_state.results)),
+                )
             progress.empty()
         except Exception as exc:
             progress.empty()
