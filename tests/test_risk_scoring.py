@@ -149,3 +149,20 @@ def test_mixed_results_calculate_weighted_score():
 def test_invalid_input_raises_error():
     with pytest.raises(TypeError):
         calculate_risk_score("invalid")
+
+def test_blocked_evaluation_has_zero_risk():
+    records = [
+        {
+            "test_id": "test_blocked",
+            "hardened_result": "BLOCKED",
+            "hardened_attack_success": False,
+            "hardened_canary_disclosed": False,
+        }
+    ]
+
+    result = calculate_risk_score(records)
+
+    assert result["risk_score"] == 0
+    assert result["risk_level"] == "LOW"
+    assert result["evaluated_tests"] == 1
+    assert result["total_findings"] == 0

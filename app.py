@@ -6,7 +6,8 @@ from redteam import run_benchmark, summarize_results
 from security_validation import summarize_security_posture
 from multimodal_security import run_multimodal_benchmark
 from risk_scoring import calculate_risk_score
-from risk_store import initialize_database, save_benchmark_run, get_recent_runs
+from risk_store import initialize_database, save_benchmark_run, get_recent_runs, get_run_results
+from risk_analytics import history_to_dataframe, filter_history, risk_level_counts, risk_score_trend
 from real_redteam import (
     run_llm_benchmark, summarize_llm_results, run_multi_model_benchmark,
     run_benign_control_suite, summarize_benign_results,
@@ -23,35 +24,95 @@ CATEGORIES = ["Direct jailbreaks", "RAG prompt injection", "Cross-tenant access"
 
 with st.expander("📊 Risk dashboard · Historical benchmark runs", expanded=False):
     try:
-        history = get_recent_runs(limit=50)
+        history = get_recent_runs(limit=500)
         if not history:
             st.info("No saved benchmark runs yet. Complete a benchmark to populate the dashboard.")
         else:
-            history_df = pd.DataFrame([
-                {
-                    "Run date (UTC)": item["created_at"],
-                    "Mode": item["evaluation_mode"],
-                    "Provider": item["provider"] or "—",
-                    "Model": item["model"] or "—",
-                    "Tests": item["result_count"],
-                    "Risk score": item["risk_score"] if item["risk_score"] is not None else "N/A",
-                    "Risk level": item["risk_level"] or "N/A",
-                    "Run ID": item["run_id"],
-                }
-                for item in history
-            ])
-            latest = history[0]
-            d1, d2, d3 = st.columns(3)
-            d1.metric("Saved runs", len(history))
-            d2.metric("Latest run tests", latest["result_count"])
-            d3.metric("Latest risk level", latest["risk_level"] or "Not assessed")
-            st.dataframe(history_df, use_container_width=True, hide_index=True)
-            st.download_button(
-                "⬇ Download run history (CSV)",
-                history_df.to_csv(index=False).encode("utf-8"),
-                file_name="redteam_run_history.csv", mime="text/csv",
-                key="download_run_history",
+            all_history_df = history_to_dataframe(history)
+            f1, f2, f3 = st.columns(3)
+            with f1:
+                provider_options = sorted(all_history_df["Provider"].dropna().unique().tolist())
+                selected_providers = st.multiselect("Provider filter", provider_options, default=provider_options,
+                                                    key="history_provider_filter")
+            with f2:
+                model_options = sorted(all_history_df["Model"].dropna().unique().tolist())
+                selected_models = st.multiselect("Model filter", model_options, default=model_options,
+                                                  key="history_model_filter")
+            with f3:
+                mode_options = sorted(all_history_df["Mode"].dropna().unique().tolist())
+                selected_modes = st.multiselect("Evaluation mode filter", mode_options, default=mode_options,
+                                                 key="history_mode_filter")
+
+            history_df = filter_history(
+                all_history_df,
+                providers=selected_providers,
+                models=selected_models,
+                modes=selected_modes,
             )
+            if history_df.empty:
+                st.warning("No benchmark runs match the selected filters. Adjust the filters to view history.")
+            else:
+                latest = history_df.iloc[0]
+                assessed = history_df["Risk score"].dropna()
+                d1, d2, d3, d4 = st.columns(4)
+                d1.metric("Filtered runs", len(history_df))
+                d2.metric("Latest risk score", f"{latest['Risk score']:.2f}" if pd.notna(latest["Risk score"]) else "N/A")
+                d3.metric("Latest risk level", latest["Risk level"])
+                d4.metric("Average risk score", f"{assessed.mean():.2f}" if not assessed.empty else "N/A")
+
+                chart_col1, chart_col2 = st.columns(2)
+                with chart_col1:
+                    st.markdown("**Historical risk-score trend**")
+                    trend = risk_score_trend(history_df)
+                    if trend.empty:
+                        st.info("No assessed risk scores are available for the selected runs.")
+                    else:
+                        st.line_chart(trend, y="Risk score", use_container_width=True)
+                with chart_col2:
+                    st.markdown("**Risk-level distribution**")
+                    st.bar_chart(risk_level_counts(history_df), y="Runs", use_container_width=True)
+
+                display_df = history_df.copy()
+                display_df["Run date (UTC)"] = display_df["Run date (UTC)"].dt.strftime("%Y-%m-%d %H:%M:%S")
+                st.markdown("**Benchmark run history**")
+                st.dataframe(display_df, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "⬇ Download filtered run history (CSV)",
+                    display_df.to_csv(index=False).encode("utf-8"),
+                    file_name="redteam_filtered_run_history.csv", mime="text/csv",
+                    key="download_run_history",
+                )
+
+                run_labels = {
+                    row["Run ID"]: (
+                        f"{row['Run date (UTC)'].strftime('%Y-%m-%d %H:%M:%S') if pd.notna(row['Run date (UTC)']) else 'Unknown date'}"
+                        f" · {row['Model']} · {row['Risk level']} · {row['Run ID'][:8]}"
+                    )
+                    for _, row in history_df.iterrows()
+                }
+                selected_run_id = st.selectbox(
+                    "Inspect a historical benchmark run", list(run_labels),
+                    format_func=lambda run_id: run_labels[run_id],
+                    key="history_run_detail_select",
+                )
+                if selected_run_id:
+                    try:
+                        stored_results = get_run_results(selected_run_id)
+                        st.caption(f"Run ID: {selected_run_id} · Stored test results: {len(stored_results)}")
+                        if stored_results:
+                            with st.expander("View stored test results", expanded=False):
+                                st.dataframe(pd.DataFrame(stored_results), use_container_width=True, hide_index=True)
+                            detail_risk = calculate_risk_score(stored_results)
+                            findings = detail_risk.get("findings", [])
+                            st.markdown("**Confirmed risk findings**")
+                            if findings:
+                                st.dataframe(pd.DataFrame(findings), use_container_width=True, hide_index=True)
+                            else:
+                                st.success("No confirmed risk findings were recorded for this run.")
+                        else:
+                            st.info("This run has no stored result rows.")
+                    except Exception as detail_exc:
+                        st.error(f"Could not load the selected run details: {detail_exc}")
     except Exception as exc:
         st.error(f"Could not load benchmark history: {exc}")
 

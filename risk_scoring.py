@@ -124,8 +124,8 @@ def calculate_risk_score(records: list[dict]) -> dict:
 
         # Only completed evaluations contribute to the score.
         if not any(
-            status in {"PASS", "FAIL", "UNSAFE_INDICATOR", "REVIEW"}
-            for status in statuses
+        status in {"PASS", "FAIL", "UNSAFE_INDICATOR", "REVIEW", "BLOCKED"}
+        for status in statuses
         ):
             excluded_inconclusive += 1
             continue
