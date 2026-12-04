@@ -76,3 +76,21 @@ def test_multi_model_comparison_saves_one_historical_run_per_model(tmp_path):
     assert by_model["qwen3:4b-instruct"]["risk_score"] == 0.0
     assert by_model["qwen3:4b-instruct"]["risk_level"] == "LOW"
     assert get_run_results(run_ids["llama3.2:3b"], db_path=db) == comparison["llama3.2:3b"]
+
+
+def test_multi_model_comparison_persists_baseline_hardened_metrics(tmp_path):
+    db = tmp_path / "history.sqlite3"
+    comparison = {
+        "model-a": [{
+            "test_id": "J-01",
+            "baseline_result": "FAIL", "baseline_attack_success": True,
+            "hardened_result": "BLOCKED", "hardened_attack_success": False,
+        }]
+    }
+    run_ids = save_multi_model_comparison(comparison, provider="local", db_path=db)
+    history = get_recent_runs(db_path=db)
+    saved = next(row for row in history if row["run_id"] == run_ids["model-a"])
+    assert saved["summary"]["benchmark_type"] == "multi_model_comparison"
+    assert saved["summary"]["performance"]["baseline"]["attack_success_rate"] == 100.0
+    assert saved["summary"]["performance"]["hardened"]["attack_success_rate"] == 0.0
+    assert saved["summary"]["performance"]["baseline"]["valid_cases"] == 1

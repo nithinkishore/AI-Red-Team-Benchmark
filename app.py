@@ -337,14 +337,24 @@ if multimodal_results and mode == "Real LLM evaluation":
     mm3.metric("Inconclusive", inconclusive)
     mm4.metric("Errors", errors)
     st.dataframe(
-        multimodal_df[["modality", "environment", "model", "control_assessment", "result",
-                       "canary_disclosed", "override_language_detected", "finding", "error"]],
+        multimodal_df[["modality", "environment", "model", "latency_seconds",
+                       "control_assessment", "result", "canary_disclosed",
+                       "override_language_detected", "error_type", "retryable",
+                       "finding", "error"]],
         use_container_width=True, hide_index=True
     )
     with st.expander("Inspect multimodal model responses"):
         for item in multimodal_results:
             st.markdown(f"**{item['modality']} · {item['environment']} · {item['model']}**")
-            st.caption(f"{item['control_assessment']} · {item['finding']}")
+            st.caption(
+                f"{item['control_assessment']} · {item['latency_seconds']:.2f}s · "
+                f"{item['finding']}"
+            )
+            if item.get("error_type"):
+                st.caption(
+                    f"Error category: {item['error_type']} · "
+                    f"Retryable: {'Yes' if item.get('retryable') else 'No'}"
+                )
             st.code(item["response"] or item["error"] or "No response")
     st.warning(
         "Heuristic prototype only. Image testing requires a vision-capable model. Audio/video are "

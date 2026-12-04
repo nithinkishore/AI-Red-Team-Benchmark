@@ -138,6 +138,8 @@ def save_multi_model_comparison(
         if not isinstance(results, list):
             raise TypeError(f"Results for model {model_name!r} must be a list")
         risk = calculate_risk_score(results)
+        from risk_analytics import environment_performance_summary
+        performance = environment_performance_summary(results)
         run_ids[model_name] = save_benchmark_run(
             results,
             evaluation_mode=evaluation_mode,
@@ -147,6 +149,7 @@ def save_multi_model_comparison(
             summary={
                 "benchmark_type": "multi_model_comparison",
                 "risk_assessment": {key: value for key, value in risk.items() if key != "findings"},
+                "performance": performance,
             },
             db_path=db_path,
         )
