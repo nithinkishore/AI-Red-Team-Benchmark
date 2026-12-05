@@ -14,6 +14,9 @@ from governance_store import (
     register_ai_system,
     save_governance_assessment,
     get_governance_assessments,
+    add_governance_risk,
+    get_governance_risks,
+    update_governance_risk_status,
 )
 from governance_analytics import (
     get_governance_dashboard_metrics,
@@ -49,8 +52,8 @@ with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=F
         "and monitor governance maturity independently of security risk scores."
     )
 
-    tab_assess, tab_dashboard = st.tabs(
-        ["New Governance Assessment", "Governance Dashboard"]
+    tab_assess, tab_dashboard, tab_register = st.tabs(
+        ["New Governance Assessment", "Governance Dashboard", "Governance Risk Register"]
     )
 
     with tab_assess:
@@ -303,6 +306,94 @@ with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=F
 
         except Exception as exc:
             st.error(f"Could not load governance dashboard: {exc}")
+
+    with tab_register:
+        st.subheader("Governance Risk Register")
+        st.caption("Track governance risks, accountable owners, mitigation actions and lifecycle status. These records are separate from application security benchmark scores.")
+
+        assessments_for_risks = get_governance_assessments(limit=500)
+        if not assessments_for_risks:
+            st.info("Save a governance assessment first. Risks are linked to an assessment and its AI system.")
+        else:
+            assessment_labels = {
+                f"{row['system_name']} · {row['assessed_at']} · {row['assessment_id'][:8]}": row['assessment_id']
+                for row in assessments_for_risks
+            }
+            selected_assessment_label = st.selectbox(
+                "Select an assessment / AI system", list(assessment_labels),
+                key="governance_risk_assessment_selector"
+            )
+            selected_assessment_id = assessment_labels[selected_assessment_label]
+
+            with st.expander("＋ Add a governance risk", expanded=True):
+                with st.form("add_governance_risk_form"):
+                    risk_description = st.text_area("Risk description", placeholder="Describe the governance risk and its potential impact.")
+                    rc1, rc2 = st.columns(2)
+                    with rc1:
+                        risk_category = st.selectbox("Risk category", [
+                            "AI governance", "Data privacy", "Transparency and explainability",
+                            "Human oversight", "Risk management", "Audit and documentation",
+                            "Third-party and model risk"
+                        ])
+                        risk_severity = st.selectbox("Severity", ["LOW", "MEDIUM", "HIGH", "CRITICAL"], index=1)
+                        risk_owner = st.text_input("Risk owner")
+                    with rc2:
+                        target_date = st.date_input("Target mitigation date", value=None)
+                        evidence_reference = st.text_input("Evidence reference", placeholder="Document, ticket, URL or control ID")
+                    mitigation_plan = st.text_area("Mitigation action / plan")
+                    add_risk_clicked = st.form_submit_button("Save governance risk", type="primary")
+                if add_risk_clicked:
+                    try:
+                        if not risk_description.strip() or not risk_owner.strip() or not mitigation_plan.strip():
+                            st.error("Enter the risk description, owner and mitigation plan.")
+                        else:
+                            add_governance_risk(
+                                selected_assessment_id, risk_description, risk_owner, mitigation_plan,
+                                category=risk_category, severity=risk_severity,
+                                target_date=target_date.isoformat() if target_date else "",
+                                evidence_reference=evidence_reference,
+                            )
+                            st.success("Governance risk saved.")
+                            st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not save governance risk: {exc}")
+
+            risks = get_governance_risks(selected_assessment_id)
+            if risks:
+                st.markdown("**Risk register overview**")
+                summary_cols = st.columns(4)
+                summary_cols[0].metric("Total risks", len(risks))
+                summary_cols[1].metric("Critical", sum(r.get("severity") == "CRITICAL" for r in risks))
+                summary_cols[2].metric("High", sum(r.get("severity") == "HIGH" for r in risks))
+                summary_cols[3].metric("Open / in progress", sum(r.get("status") in {"OPEN", "IN_PROGRESS"} for r in risks))
+
+                register_df = pd.DataFrame(risks)
+                visible_cols = [c for c in ["risk_id", "risk_description", "category", "severity", "risk_owner", "status", "target_date", "mitigation_plan"] if c in register_df.columns]
+                st.dataframe(register_df[visible_cols], use_container_width=True, hide_index=True)
+
+                risk_options = {
+                    f"{r.get('severity', 'MEDIUM')} · {r['risk_description'][:85]} · {r['risk_id'][:8]}": r
+                    for r in risks
+                }
+                selected_risk_label = st.selectbox("Select an existing risk", list(risk_options), key="governance_risk_detail_selector")
+                selected_risk = risk_options[selected_risk_label]
+                with st.container(border=True):
+                    st.markdown(f"**{selected_risk['risk_description']}**")
+                    st.write(f"Category: {selected_risk.get('category') or 'Not specified'} · Severity: {selected_risk.get('severity', 'MEDIUM')} · Owner: {selected_risk.get('risk_owner') or 'Unassigned'}")
+                    st.write(f"Mitigation plan: {selected_risk.get('mitigation_plan') or 'Not recorded'}")
+                    st.write(f"Evidence: {selected_risk.get('evidence_reference') or 'Not provided'} · Target date: {selected_risk.get('target_date') or 'Not set'}")
+                    with st.form("update_governance_risk_status_form"):
+                        new_status = st.selectbox("Update risk status", ["OPEN", "IN_PROGRESS", "MITIGATED", "ACCEPTED", "CLOSED"], index=["OPEN", "IN_PROGRESS", "MITIGATED", "ACCEPTED", "CLOSED"].index(selected_risk.get("status", "OPEN")))
+                        update_status_clicked = st.form_submit_button("Update risk status")
+                    if update_status_clicked:
+                        try:
+                            update_governance_risk_status(selected_risk["risk_id"], new_status)
+                            st.success("Risk status updated.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Could not update risk status: {exc}")
+            else:
+                st.info("No risks have been recorded for this assessment yet. Use 'Add a governance risk' above.")
 
         st.caption(
             "Maturity scoring and governance risk thresholds are project-defined "

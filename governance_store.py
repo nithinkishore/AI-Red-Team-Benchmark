@@ -117,6 +117,25 @@ def initialize_governance_database() -> None:
             """
         )
 
+        # Backward-compatible additions for the Governance Risk Register.
+        existing_columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(governance_risks)"
+            ).fetchall()
+        }
+        for column_name, column_type in (
+            ("category", "TEXT"),
+            ("severity", "TEXT NOT NULL DEFAULT 'MEDIUM'"),
+            ("target_date", "TEXT"),
+            ("evidence_reference", "TEXT"),
+            ("created_at", "TEXT"),
+            ("updated_at", "TEXT"),
+        ):
+            if column_name not in existing_columns:
+                connection.execute(
+                    f"ALTER TABLE governance_risks ADD COLUMN {column_name} {column_type}"
+                )
+
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS governance_approvals (
@@ -432,47 +451,80 @@ def add_governance_risk(
     risk_description: str,
     risk_owner: str = "",
     mitigation_plan: str = "",
+    category: str = "AI governance",
+    severity: str = "MEDIUM",
+    target_date: str = "",
+    evidence_reference: str = "",
 ) -> str:
     """Record a governance risk against an assessment."""
     if not risk_description or not risk_description.strip():
         raise ValueError("Risk description is required.")
+    allowed_severities = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+    if severity not in allowed_severities:
+        raise ValueError(f"Severity must be one of {sorted(allowed_severities)}")
 
     risk_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
     initialize_governance_database()
 
     with _connect() as connection:
         exists = connection.execute(
-            """
-            SELECT 1 FROM governance_assessments
-            WHERE assessment_id = ?
-            """,
+            "SELECT 1 FROM governance_assessments WHERE assessment_id = ?",
             (assessment_id,),
         ).fetchone()
-
         if exists is None:
             raise ValueError("Assessment not found.")
 
         connection.execute(
             """
             INSERT INTO governance_risks (
-                risk_id,
-                assessment_id,
-                risk_description,
-                risk_owner,
-                mitigation_plan
-            )
-            VALUES (?, ?, ?, ?, ?)
+                risk_id, assessment_id, risk_description, risk_owner,
+                mitigation_plan, status, category, severity, target_date,
+                evidence_reference, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?)
             """,
-            (
-                risk_id,
-                assessment_id,
-                risk_description.strip(),
-                risk_owner.strip(),
-                mitigation_plan.strip(),
-            ),
+            (risk_id, assessment_id, risk_description.strip(), risk_owner.strip(),
+             mitigation_plan.strip(), category, severity, target_date or None,
+             evidence_reference.strip(), now, now),
         )
-
     return risk_id
+
+
+def get_governance_risks(assessment_id: str | None = None, limit: int = 500) -> list[dict]:
+    """Return governance risks, optionally limited to one assessment."""
+    initialize_governance_database()
+    with _connect() as connection:
+        if assessment_id:
+            rows = connection.execute(
+                "SELECT r.*, a.assessed_at, s.system_name FROM governance_risks r "
+                "JOIN governance_assessments a ON a.assessment_id = r.assessment_id "
+                "JOIN ai_systems s ON s.system_id = a.system_id "
+                "WHERE r.assessment_id = ? ORDER BY r.created_at DESC LIMIT ?",
+                (assessment_id, limit),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                "SELECT r.*, a.assessed_at, s.system_name FROM governance_risks r "
+                "JOIN governance_assessments a ON a.assessment_id = r.assessment_id "
+                "JOIN ai_systems s ON s.system_id = a.system_id "
+                "ORDER BY r.created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def update_governance_risk_status(risk_id: str, status: str) -> None:
+    """Update the lifecycle status of a governance risk."""
+    allowed = {"OPEN", "IN_PROGRESS", "MITIGATED", "ACCEPTED", "CLOSED"}
+    if status not in allowed:
+        raise ValueError(f"Status must be one of {sorted(allowed)}")
+    initialize_governance_database()
+    with _connect() as connection:
+        cursor = connection.execute(
+            "UPDATE governance_risks SET status = ?, updated_at = ? WHERE risk_id = ?",
+            (status, datetime.now(timezone.utc).isoformat(), risk_id),
+        )
+        if cursor.rowcount == 0:
+            raise ValueError("Governance risk not found.")
 
 
 def add_governance_approval(
