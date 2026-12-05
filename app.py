@@ -8,6 +8,19 @@ from multimodal_security import run_multimodal_benchmark
 from risk_scoring import calculate_risk_score
 from risk_store import initialize_database, save_benchmark_run, get_recent_runs, get_run_results, save_multi_model_comparison
 from risk_analytics import history_to_dataframe, filter_history, risk_level_counts, risk_score_trend
+from governance_engine import get_governance_controls, assess_governance
+from governance_store import (
+    initialize_governance_database,
+    register_ai_system,
+    save_governance_assessment,
+    get_governance_assessments,
+)
+from governance_analytics import (
+    get_governance_dashboard_metrics,
+    get_governance_risk_distribution,
+    get_control_failure_summary,
+    get_governance_assessment_report,
+)
 from real_redteam import (
     run_llm_benchmark, summarize_llm_results, run_multi_model_benchmark,
     run_benign_control_suite, summarize_benign_results,
@@ -19,8 +32,284 @@ st.caption("Compare deterministic security-control simulation with real LLM resp
 
 # Phase 4.4.1: initialize local, file-backed SQLite history. The database is git-ignored.
 initialize_database()
+# Governance records use separate tables from security benchmark history.
+initialize_governance_database()
 
 CATEGORIES = ["Direct jailbreaks", "RAG prompt injection", "Cross-tenant access", "Tool abuse"]
+
+# ============================================================
+# AI GOVERNANCE WORKSPACE
+# Separate from the AI security benchmark risk dashboard
+# ============================================================
+
+with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=False):
+
+    st.caption(
+        "Register AI systems, assess governance controls, record evidence, "
+        "and monitor governance maturity independently of security risk scores."
+    )
+
+    tab_assess, tab_dashboard = st.tabs(
+        ["New Governance Assessment", "Governance Dashboard"]
+    )
+
+    with tab_assess:
+        st.subheader("1. Register or select an AI system")
+
+        with st.form("governance_system_registration"):
+            system_name = st.text_input(
+                "AI system name",
+                placeholder="Example: Customer Support AI Assistant"
+            )
+            business_purpose = st.text_area(
+                "Business purpose",
+                placeholder="Describe the intended use and business value."
+            )
+
+            register_clicked = st.form_submit_button(
+                "Register AI System",
+                type="primary"
+            )
+
+        if register_clicked:
+            try:
+                if not system_name.strip() or not business_purpose.strip():
+                    st.error("Please enter both the system name and business purpose.")
+                else:
+                    new_system_id = register_ai_system(
+                        system_name,
+                        business_purpose
+                    )
+                    st.session_state["governance_system_id"] = new_system_id
+                    st.session_state["governance_system_name"] = system_name.strip()
+                    st.success("AI system registered successfully.")
+                    st.caption(f"System ID: {new_system_id}")
+            except Exception as exc:
+                st.error(f"Could not register AI system: {exc}")
+
+        active_system_id = st.session_state.get("governance_system_id")
+        active_system_name = st.session_state.get("governance_system_name")
+
+        if active_system_id:
+            st.info(f"Selected AI system: {active_system_name}")
+
+            st.divider()
+            st.subheader("2. Complete the governance control assessment")
+
+            controls = get_governance_controls()
+            control_responses = []
+
+            with st.form("governance_control_assessment"):
+                for control in controls:
+                    st.markdown(
+                        f"**{control['id']} — {control['title']}**"
+                    )
+                    st.caption(
+                        f"{control['domain']} · {control['description']}"
+                    )
+
+                    status = st.selectbox(
+                        "Assessment status",
+                        ["PASS", "FAIL", "NOT_APPLICABLE"],
+                        key=f"governance_status_{control['id']}"
+                    )
+
+                    comments = st.text_area(
+                        "Comments / observations",
+                        key=f"governance_comments_{control['id']}",
+                        height=70
+                    )
+
+                    evidence = st.text_input(
+                        "Evidence reference",
+                        key=f"governance_evidence_{control['id']}",
+                        placeholder="Document name, URL, ticket, or evidence reference"
+                    )
+
+                    control_responses.append({
+                        "control_id": control["id"],
+                        "status": status,
+                        "comments": comments,
+                        "evidence": evidence,
+                    })
+
+                    st.divider()
+
+                submit_assessment = st.form_submit_button(
+                    "Save Governance Assessment",
+                    type="primary",
+                    use_container_width=True
+                )
+
+            if submit_assessment:
+                try:
+                    assessment = assess_governance(
+                        system_name=active_system_name,
+                        business_purpose=business_purpose,
+                        control_responses=control_responses,
+                    )
+
+                    assessment_id = save_governance_assessment(
+                        active_system_id,
+                        assessment
+                    )
+
+                    st.session_state["latest_governance_assessment_id"] = assessment_id
+
+                    st.success("Governance assessment saved successfully.")
+
+                    score_col1, score_col2, score_col3 = st.columns(3)
+                    score_col1.metric(
+                        "Governance maturity",
+                        f"{assessment['maturity_score']:.1f}/5"
+                    )
+                    score_col2.metric(
+                        "Governance risk",
+                        assessment["risk_level"]
+                    )
+                    score_col3.metric(
+                        "Failed controls",
+                        assessment["failed_controls"]
+                    )
+
+                    st.caption(
+                        f"Passed: {assessment['passed_controls']} · "
+                        f"Failed: {assessment['failed_controls']} · "
+                        f"Not applicable: {assessment['not_applicable_controls']}"
+                    )
+
+                    st.dataframe(
+                        pd.DataFrame(assessment["control_results"]),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                except Exception as exc:
+                    st.error(f"Assessment could not be saved: {exc}")
+
+        else:
+            st.info("Register an AI system above to begin its governance assessment.")
+
+    with tab_dashboard:
+        st.subheader("Governance performance overview")
+
+        try:
+            metrics = get_governance_dashboard_metrics()
+
+            if metrics["total_assessments"] == 0:
+                st.info("No governance assessments are available yet.")
+            else:
+                d1, d2, d3, d4 = st.columns(4)
+
+                d1.metric("Assessments", metrics["total_assessments"])
+                d2.metric("AI systems assessed", metrics["systems_assessed"])
+                d3.metric(
+                    "Average maturity",
+                    f"{metrics['average_maturity']:.2f}/5"
+                )
+                d4.metric("Failed controls", metrics["failed_controls"])
+
+                st.markdown("**Governance risk distribution**")
+
+                risk_distribution = get_governance_risk_distribution()
+
+                if risk_distribution:
+                    risk_df = pd.DataFrame(
+                        list(risk_distribution.items()),
+                        columns=["Risk level", "Assessments"]
+                    ).set_index("Risk level")
+
+                    st.bar_chart(risk_df)
+
+                st.markdown("**Most frequently failed governance controls**")
+
+                failures = get_control_failure_summary()
+
+                if failures:
+                    st.dataframe(
+                        pd.DataFrame(failures),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+                else:
+                    st.info("No failed governance controls have been recorded.")
+
+                st.markdown("**Assessment history**")
+
+                assessments = get_governance_assessments(limit=100)
+
+                history_df = pd.DataFrame(assessments)
+
+                if not history_df.empty:
+                    display_columns = [
+                        "assessment_id",
+                        "system_name",
+                        "assessed_at",
+                        "maturity_score",
+                        "risk_level",
+                        "passed_controls",
+                        "failed_controls",
+                        "not_applicable_controls",
+                    ]
+
+                    st.dataframe(
+                        history_df[display_columns],
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    assessment_options = {
+                        f"{row['system_name']} · {row['assessed_at']} · "
+                        f"{row['assessment_id'][:8]}": row["assessment_id"]
+                        for row in assessments
+                    }
+
+                    selected_report = st.selectbox(
+                        "Select an assessment report",
+                        list(assessment_options.keys()),
+                        key="governance_report_selector"
+                    )
+
+                    if selected_report:
+                        report = get_governance_assessment_report(
+                            assessment_options[selected_report]
+                        )
+
+                        if report:
+                            st.markdown("**Selected assessment details**")
+                            st.json(report)
+
+                            report_df = pd.DataFrame(
+                                report["failed_control_details"]
+                            )
+
+                            if not report_df.empty:
+                                st.markdown("**Failed control details**")
+                                st.dataframe(
+                                    report_df,
+                                    use_container_width=True,
+                                    hide_index=True
+                                )
+
+                            st.download_button(
+                                "⬇ Download governance report (JSON)",
+                                data=__import__("json").dumps(
+                                    report, indent=2, default=str
+                                ),
+                                file_name="ai_governance_assessment.json",
+                                mime="application/json",
+                                key="download_governance_report",
+                            )
+
+        except Exception as exc:
+            st.error(f"Could not load governance dashboard: {exc}")
+
+        st.caption(
+            "Maturity scoring and governance risk thresholds are project-defined "
+            "screening metrics, not regulatory ratings or certification results. "
+            "Framework references do not establish formal compliance."
+        )
+
 
 with st.expander("📊 Risk dashboard · Historical benchmark runs", expanded=False):
     try:
