@@ -23,6 +23,16 @@ from governance_analytics import (
     get_control_failure_summary,
 )
 
+def format_assessment_date(value):
+    """Format an assessment timestamp for executive PDF reports."""
+    if not value:
+        return ""
+
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed.strftime("%d %b %Y")
+    except (ValueError, TypeError):
+        return safe(value)
 
 REPORT_VERSION = "1.0"
 
@@ -643,10 +653,12 @@ def export_portfolio_pdf(report: Dict[str, Any]) -> bytes:
     story.append(Spacer(1, 12))
 
     # 5. Most frequently failed controls
-    story.append(Paragraph(
-        "Governance Control Failure Summary",
-        styles["Heading2"],
-    ))
+    failure_heading = Paragraph(
+    "Governance Control Failure Summary",
+    styles["Heading2"],
+    )
+    failure_heading.keepWithNext = 1
+    story.append(failure_heading)
 
     failure_data = [[
         "Control ID",
@@ -674,10 +686,12 @@ def export_portfolio_pdf(report: Dict[str, Any]) -> bytes:
     story.append(Spacer(1, 12))
 
     # 6. Assessment history / portfolio register
-    story.append(Paragraph(
-        "AI System Governance Assessment Register",
-        styles["Heading2"],
-    ))
+    register_heading = Paragraph(
+    "AI System Governance Assessment Register",
+    styles["Heading2"],
+    )
+    register_heading.keepWithNext = 1
+    story.append(register_heading)
 
     assessment_data = [[
         "AI System",
@@ -692,7 +706,7 @@ def export_portfolio_pdf(report: Dict[str, Any]) -> bytes:
     for item in report.get("assessments", []):
         assessment_data.append([
             safe(item.get("system_name")),
-            safe(item.get("assessed_at")),
+            format_assessment_date(item.get("assessed_at")),
             str(item.get("maturity_score", "")),
             safe(item.get("risk_level")),
             str(item.get("passed_controls", 0)),
