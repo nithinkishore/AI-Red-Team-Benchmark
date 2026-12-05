@@ -499,3 +499,231 @@ def export_assessment_pdf(report: Dict[str, Any]) -> bytes:
 
     document.build(story)
     return buffer.getvalue()
+
+def export_portfolio_pdf(report: Dict[str, Any]) -> bytes:
+    """
+    Generate a consolidated AI Governance Portfolio PDF report.
+    Uses the portfolio data returned by build_portfolio_executive_report().
+    """
+
+    if not isinstance(report, dict):
+        raise ValueError("Report must be a dictionary.")
+
+    if report.get("report_type") != "AI Governance Portfolio":
+        raise ValueError("Invalid portfolio report.")
+
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib.units import mm
+        from reportlab.platypus import (
+            SimpleDocTemplate,
+            Paragraph,
+            Spacer,
+            Table,
+            TableStyle,
+        )
+    except ImportError as exc:
+        raise ImportError(
+            "PDF export requires ReportLab. Run: pip install reportlab"
+        ) from exc
+
+    buffer = io.BytesIO()
+
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        rightMargin=12 * mm,
+        leftMargin=12 * mm,
+        topMargin=14 * mm,
+        bottomMargin=14 * mm,
+    )
+
+    styles = getSampleStyleSheet()
+    story = []
+
+    def safe(value: Any) -> str:
+        text = str(value if value is not None else "")
+        return (
+            text.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        )
+
+    def make_table(data, widths, header_color="#17365D"):
+        table = Table(
+            data,
+            colWidths=widths,
+            repeatRows=1,
+        )
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0),
+             colors.HexColor(header_color)),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("PADDING", (0, 0), (-1, -1), 5),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        return table
+
+    # 1. Report title and metadata
+    story.append(Paragraph(
+        "AI Governance Portfolio Executive Report",
+        styles["Title"],
+    ))
+    story.append(Spacer(1, 8))
+
+    story.append(Paragraph(
+        f"<b>Generated:</b> {safe(report.get('generated_at'))}",
+        styles["Normal"],
+    ))
+    story.append(Paragraph(
+        f"<b>Report version:</b> {safe(report.get('report_version'))}",
+        styles["Normal"],
+    ))
+    story.append(Spacer(1, 12))
+
+    # 2. Executive summary
+    story.append(Paragraph("Executive Summary", styles["Heading2"]))
+    story.append(Paragraph(
+        safe(report.get("executive_summary")),
+        styles["Normal"],
+    ))
+    story.append(Spacer(1, 12))
+
+    # 3. Portfolio performance metrics
+    story.append(Paragraph(
+        "Governance Performance Overview",
+        styles["Heading2"],
+    ))
+
+    metrics_data = [
+        ["Governance Metric", "Result"],
+        ["Total Assessments", str(report.get("total_assessments", 0))],
+        ["AI Systems Assessed", str(report.get("systems_assessed", 0))],
+        [
+            "Average Governance Maturity",
+            f"{float(report.get('average_maturity', 0)):.2f}/5",
+        ],
+        ["Passed Controls", str(report.get("passed_controls", 0))],
+        ["Failed Controls", str(report.get("failed_controls", 0))],
+        [
+            "Not Applicable Controls",
+            str(report.get("not_applicable_controls", 0)),
+        ],
+    ]
+
+    story.append(make_table(
+        metrics_data,
+        [100 * mm, 100 * mm],
+    ))
+    story.append(Spacer(1, 12))
+
+    # 4. Governance risk distribution
+    story.append(Paragraph(
+        "Governance Risk Distribution",
+        styles["Heading2"],
+    ))
+
+    heatmap = report.get("risk_heatmap", {})
+    risk_data = [
+        ["Risk Level", "Assessment Count"],
+        ["Critical", str(heatmap.get("CRITICAL", 0))],
+        ["High", str(heatmap.get("HIGH", 0))],
+        ["Medium", str(heatmap.get("MEDIUM", 0))],
+        ["Low", str(heatmap.get("LOW", 0))],
+        ["Not Assessed", str(heatmap.get("NOT_ASSESSED", 0))],
+    ]
+
+    story.append(make_table(
+        risk_data,
+        [100 * mm, 100 * mm],
+    ))
+    story.append(Spacer(1, 12))
+
+    # 5. Most frequently failed controls
+    story.append(Paragraph(
+        "Governance Control Failure Summary",
+        styles["Heading2"],
+    ))
+
+    failure_data = [[
+        "Control ID",
+        "Assessments",
+        "Failures",
+        "Failure Rate (%)",
+    ]]
+
+    for item in report.get("control_failure_summary", []):
+        failure_data.append([
+            safe(item.get("control_id")),
+            str(item.get("assessed_count", 0)),
+            str(item.get("failed_count", 0)),
+            str(item.get("failure_rate_percent", 0)),
+        ])
+
+    if len(failure_data) == 1:
+        failure_data.append(["No failures recorded", "", "", ""])
+
+    story.append(make_table(
+        failure_data,
+        [55 * mm, 45 * mm, 45 * mm, 55 * mm],
+        header_color="#365F91",
+    ))
+    story.append(Spacer(1, 12))
+
+    # 6. Assessment history / portfolio register
+    story.append(Paragraph(
+        "AI System Governance Assessment Register",
+        styles["Heading2"],
+    ))
+
+    assessment_data = [[
+        "AI System",
+        "Assessment Date",
+        "Maturity",
+        "Risk Level",
+        "Passed",
+        "Failed",
+        "N/A",
+    ]]
+
+    for item in report.get("assessments", []):
+        assessment_data.append([
+            safe(item.get("system_name")),
+            safe(item.get("assessed_at")),
+            str(item.get("maturity_score", "")),
+            safe(item.get("risk_level")),
+            str(item.get("passed_controls", 0)),
+            str(item.get("failed_controls", 0)),
+            str(item.get("not_applicable_controls", 0)),
+        ])
+
+    if len(assessment_data) == 1:
+        assessment_data.append([
+            "No assessments recorded", "", "", "", "", "", ""
+        ])
+
+    story.append(make_table(
+        assessment_data,
+        [62 * mm, 48 * mm, 25 * mm, 30 * mm,
+         20 * mm, 20 * mm, 20 * mm],
+        header_color="#365F91",
+    ))
+
+    story.append(Spacer(1, 14))
+
+    # 7. Disclaimer
+    story.append(Paragraph(
+        "Disclaimer: This report summarizes recorded AI governance "
+        "assessment data. Maturity scores and risk classifications are "
+        "project-defined screening metrics. This report does not represent "
+        "certification, formal regulatory compliance, or an AI security "
+        "benchmark score.",
+        styles["Italic"],
+    ))
+
+    document.build(story)
+
+    return buffer.getvalue()
