@@ -5,6 +5,11 @@ from executive_reporting import (
     build_portfolio_executive_report,
     export_portfolio_pdf,
 )
+from governance_framework_mapping import (
+    get_framework_summary,
+    get_framework_mapping,
+    get_controls_for_framework,
+)
 from llm_client import get_config, get_provider_status
 from redteam import run_benchmark, summarize_results
 from security_validation import summarize_security_posture
@@ -56,8 +61,13 @@ with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=F
         "and monitor governance maturity independently of security risk scores."
     )
 
-    tab_assess, tab_dashboard, tab_register = st.tabs(
-        ["New Governance Assessment", "Governance Dashboard", "Governance Risk Register"]
+    tab_assess, tab_dashboard, tab_register, tab_frameworks = st.tabs(
+    [
+        "New Governance Assessment",
+        "Governance Dashboard",
+        "Governance Risk Register",
+        "Framework Mapping",
+    ]
     )
 
     with tab_assess:
@@ -435,6 +445,50 @@ with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=F
             "Framework references do not establish formal compliance."
         )
 
+    with tab_frameworks:
+        st.subheader("AI Governance Framework Mapping")
+
+        summary = get_framework_summary()
+
+        st.caption(
+            "Explore indicative mappings between the project's governance "
+            "controls and recognised AI governance frameworks."
+        )
+
+        c1, c2 = st.columns(2)
+        c1.metric("Frameworks mapped", summary["framework_count"])
+        c2.metric("Governance controls mapped", summary["mapped_control_count"])
+
+        framework_options = list(summary["frameworks"].keys())
+
+        selected_framework = st.selectbox(
+            "Select a framework",
+            framework_options,
+            key="governance_framework_selector",
+        )
+
+        framework_info = summary["frameworks"][selected_framework]
+
+        st.markdown(f"**{framework_info['full_name']}**")
+        st.caption(f"Reference: {framework_info['reference']}")
+
+        mapped_controls = get_controls_for_framework(selected_framework)
+
+        st.markdown("### Mapped governance controls")
+
+        for control_id, details in mapped_controls.items():
+            with st.expander(
+                f"{control_id} — {details['control_name']}"
+            ):
+                st.write("**Framework references**")
+                for reference in details["references"]:
+                    st.markdown(f"- {reference}")
+
+                control_mapping = get_framework_mapping(control_id)
+                st.write(control_mapping["description"])
+
+        st.divider()
+        st.caption(summary["disclaimer"])
 
 with st.expander("📊 Risk dashboard · Historical benchmark runs", expanded=False):
     try:
