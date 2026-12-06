@@ -229,3 +229,83 @@ def test_missing_assessment_report(monkeypatch):
 def test_assessment_report_rejects_empty_id():
     with pytest.raises(ValueError):
         analytics.get_governance_assessment_report("")
+
+
+def test_governance_risk_metrics(monkeypatch):
+    risks = [
+        {"assessment_id": "A-001", "severity": "CRITICAL", "status": "OPEN"},
+        {"assessment_id": "A-001", "severity": "HIGH", "status": "IN_PROGRESS"},
+        {"assessment_id": "A-002", "severity": "MEDIUM", "status": "MITIGATED"},
+        {"assessment_id": "A-002", "severity": "LOW", "status": "CLOSED"},
+        {"assessment_id": "A-003", "severity": "HIGH", "status": "ACCEPTED"},
+    ]
+
+    monkeypatch.setattr(
+        analytics,
+        "get_governance_risks",
+        lambda: risks,
+    )
+
+    metrics = analytics.get_governance_risk_metrics()
+
+    assert metrics["total_risks"] == 5
+    assert metrics["open_risks"] == 1
+    assert metrics["in_progress_risks"] == 1
+    assert metrics["active_risks"] == 2
+    assert metrics["critical_open_risks"] == 1
+    assert metrics["high_open_risks"] == 0
+    assert metrics["mitigated_risks"] == 1
+    assert metrics["accepted_risks"] == 1
+    assert metrics["closed_risks"] == 1
+
+
+def test_governance_risk_metrics_for_one_system(monkeypatch):
+    risks = [
+        {"assessment_id": "A-001", "severity": "CRITICAL", "status": "OPEN"},
+        {"assessment_id": "A-002", "severity": "HIGH", "status": "OPEN"},
+    ]
+
+    monkeypatch.setattr(
+        analytics,
+        "get_governance_risks",
+        lambda: risks,
+    )
+
+    monkeypatch.setattr(
+        analytics,
+        "get_governance_assessments",
+        lambda system_id=None, limit=1000: [
+            {"assessment_id": "A-001"}
+        ],
+    )
+
+    metrics = analytics.get_governance_risk_metrics(
+        system_id="SYS-001"
+    )
+
+    assert metrics["total_risks"] == 1
+    assert metrics["critical_open_risks"] == 1
+    assert metrics["high_open_risks"] == 0
+def test_governance_risk_metrics(sample_assessments, monkeypatch):
+    risks = [
+        {"status": "OPEN", "severity": "CRITICAL", "assessment_id": "A-003"},
+        {"status": "IN_PROGRESS", "severity": "HIGH", "assessment_id": "A-003"},
+        {"status": "CLOSED", "severity": "LOW", "assessment_id": "A-002"},
+        {"status": "OPEN", "severity": "HIGH", "assessment_id": "A-001"},
+    ]
+
+    monkeypatch.setattr(
+        analytics,
+        "get_governance_risks",
+        lambda: risks,
+    )
+
+    metrics = analytics.get_governance_risk_metrics()
+
+    assert metrics["total_risks"] == 4
+    assert metrics["open_risks"] == 2
+    assert metrics["in_progress_risks"] == 1
+    assert metrics["active_risks"] == 3
+    assert metrics["critical_open_risks"] == 1
+    assert metrics["high_open_risks"] == 1
+    assert metrics["closed_risks"] == 1

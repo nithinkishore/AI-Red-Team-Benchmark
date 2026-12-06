@@ -21,6 +21,7 @@ from governance_engine import get_governance_controls, assess_governance
 from governance_store import (
     initialize_governance_database,
     register_ai_system,
+    get_ai_systems,
     save_governance_assessment,
     get_governance_assessments,
     add_governance_risk,
@@ -32,6 +33,7 @@ from governance_analytics import (
     get_governance_risk_distribution,
     get_control_failure_summary,
     get_governance_assessment_report,
+    get_governance_risk_metrics,
 )
 from real_redteam import (
     run_llm_benchmark, summarize_llm_results, run_multi_model_benchmark,
@@ -105,7 +107,47 @@ with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=F
                 st.error(f"Could not register AI system: {exc}")
 
         active_system_id = st.session_state.get("governance_system_id")
-        active_system_name = st.session_state.get("governance_system_name")
+        # Load all previously registered AI systems
+        registered_systems = get_ai_systems()
+
+        if registered_systems:
+            system_options = {
+                f"{system['system_name']} ({system['system_id'][:8]})": system
+                for system in registered_systems
+            }
+
+            system_labels = list(system_options.keys())
+
+            saved_system_id = st.session_state.get("governance_system_id")
+
+            default_index = next(
+                (
+                    i for i, label in enumerate(system_labels)
+                    if system_options[label]["system_id"] == saved_system_id
+                ),
+                0
+            )
+
+            selected_system_label = st.selectbox(
+                "Select an existing AI system",
+                system_labels,
+                index=default_index,
+                key="governance_existing_system_selector",
+            )
+
+            selected_system = system_options[selected_system_label]
+
+            active_system_id = selected_system["system_id"]
+            active_system_name = selected_system["system_name"]
+            active_business_purpose = selected_system["business_purpose"]
+
+            st.session_state["governance_system_id"] = active_system_id
+            st.session_state["governance_system_name"] = active_system_name
+
+        else:
+            active_system_id = None
+            active_system_name = None
+            active_business_purpose = None
 
         if active_system_id:
             st.info(f"Selected AI system: {active_system_name}")
@@ -162,7 +204,7 @@ with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=F
                 try:
                     assessment = assess_governance(
                         system_name=active_system_name,
-                        business_purpose=business_purpose,
+                        business_purpose=active_business_purpose,
                         control_responses=control_responses,
                     )
 
@@ -225,6 +267,65 @@ with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=F
                     f"{metrics['average_maturity']:.2f}/5"
                 )
                 d4.metric("Failed controls", metrics["failed_controls"])
+                
+                st.markdown("### Governance Risk Overview")
+
+                risk_metrics = get_governance_risk_metrics()
+
+                r1, r2, r3, r4 = st.columns(4)
+
+                r1.metric(
+                    "Total Risks",
+                    risk_metrics["total_risks"]
+                )
+                r2.metric(
+                    "Active Risks",
+                    risk_metrics["active_risks"]
+                )
+                r3.metric(
+                    "Critical Open Risks",
+                    risk_metrics["critical_open_risks"]
+                )
+                r4.metric(
+                    "High Open Risks",
+                    risk_metrics["high_open_risks"]
+                )
+
+
+                st.markdown("### Risk Status and Severity Distribution")
+
+                status_data = risk_metrics["status_distribution"]
+                severity_data = risk_metrics["severity_distribution"]
+
+                chart_col1, chart_col2 = st.columns(2)
+
+                with chart_col1:
+                    st.markdown("**Risk Status Distribution**")
+
+                    if status_data:
+                        status_df = pd.DataFrame(
+                            list(status_data.items()),
+                            columns=["Status", "Count"]
+                        ).set_index("Status")
+
+                        st.bar_chart(status_df)
+                    else:
+                        st.info("No governance risks recorded.")
+
+                with chart_col2:
+                    st.markdown("**Risk Severity Distribution**")
+
+                    if severity_data:
+                        severity_df = pd.DataFrame(
+                            list(severity_data.items()),
+                            columns=["Severity", "Count"]
+                        ).set_index("Severity")
+
+                        st.bar_chart(severity_df)
+                    else:
+                        st.info("No governance risks recorded.")
+
+
 
                 st.markdown("**Governance risk distribution**")
 

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from governance_store import (
     get_governance_assessments,
     get_governance_assessment_details,
+    get_governance_risks,
 )
 
 
@@ -218,4 +219,68 @@ def get_governance_assessment_report(
         "failed_control_details": failed_controls,
         "risks": risks,
         "approvals": approvals,
+    }
+
+
+def get_governance_risk_metrics(
+    system_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Return portfolio risk metrics from persistent governance records."""
+
+    risks = get_governance_risks()
+
+    if system_id:
+        system_assessment_ids = {
+            item["assessment_id"]
+            for item in get_governance_assessments(
+                system_id=system_id,
+                limit=1000,
+            )
+        }
+
+        risks = [
+            risk for risk in risks
+            if risk.get("assessment_id") in system_assessment_ids
+        ]
+
+    status_distribution = Counter(
+        str(risk.get("status", "")).upper()
+        for risk in risks
+    )
+
+    severity_distribution = Counter(
+        str(risk.get("severity", "")).upper()
+        for risk in risks
+    )
+
+    open_risks = [
+        risk for risk in risks
+        if str(risk.get("status", "")).upper() == "OPEN"
+    ]
+
+    in_progress_risks = [
+        risk for risk in risks
+        if str(risk.get("status", "")).upper() == "IN_PROGRESS"
+    ]
+
+    active_risks = open_risks + in_progress_risks
+
+    return {
+        "total_risks": len(risks),
+        "open_risks": len(open_risks),
+        "in_progress_risks": len(in_progress_risks),
+        "active_risks": len(active_risks),
+        "critical_open_risks": sum(
+            str(risk.get("severity", "")).upper() == "CRITICAL"
+            for risk in open_risks
+        ),
+        "high_open_risks": sum(
+            str(risk.get("severity", "")).upper() == "HIGH"
+            for risk in open_risks
+        ),
+        "mitigated_risks": status_distribution.get("MITIGATED", 0),
+        "accepted_risks": status_distribution.get("ACCEPTED", 0),
+        "closed_risks": status_distribution.get("CLOSED", 0),
+        "status_distribution": dict(status_distribution),
+        "severity_distribution": dict(severity_distribution),
     }

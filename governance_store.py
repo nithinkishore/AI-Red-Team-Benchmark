@@ -205,6 +205,27 @@ def register_ai_system(
     return system_id
 
 
+def get_ai_systems() -> List[Dict[str, Any]]:
+    """Return all registered AI systems, ordered by name."""
+
+    initialize_governance_database()
+
+    with _connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                system_id,
+                system_name,
+                business_purpose,
+                created_at
+            FROM ai_systems
+            ORDER BY system_name COLLATE NOCASE ASC
+            """
+        ).fetchall()
+
+    return [dict(row) for row in rows]
+
+
 def save_governance_assessment(
     system_id: str,
     assessment: Dict[str, Any],
