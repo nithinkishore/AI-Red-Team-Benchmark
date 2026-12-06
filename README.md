@@ -21,6 +21,13 @@ It currently supports two evaluation modes:
 
 The real-LLM workflow also includes multi-model comparison, benign control checks, and multimodal image or media-derived-text testing.
 
+The platform has evolved beyond standalone red-team benchmarking into an integrated AI Security, Risk Analytics, and Governance evaluation workspace.
+
+The current implementation combines deterministic security simulations, real LLM response evaluation, multi-model benchmarking, multimodal security testing, historical risk analytics, and AI governance management.
+
+The governance workspace supports multiple AI systems, structured control assessments, maturity scoring, risk classification, governance risk tracking, framework mapping, and executive reporting.
+
+
 ## Key capabilities
 
 | Capability | What it does |
@@ -87,6 +94,16 @@ flowchart TD
 | `security_validation.py` | Lightweight validation helpers for encoded instructions, retrieved content, and conversation history |
 | `multimodal_security.py` | Image and media-derived-text benchmark execution and heuristic response assessment |
 | `tests/` | Automated regression tests for the benchmark and supporting modules |
+
+| `governance_engine.py` | Governance controls, assessment validation, maturity scoring and risk classification |
+| `governance_store.py` | Persistent governance system, assessment and risk records |
+| `governance_analytics.py` | Governance dashboard metrics, trends and assessment analytics |
+| `governance_framework_mapping.py` | AI governance framework mapping |
+| `executive_reporting.py` | Individual and portfolio executive reports and exports |
+| `risk_scoring.py` | Security benchmark risk scoring |
+| `risk_store.py` | Security benchmark history persistence |
+| `risk_analytics.py` | Historical security risk analytics |
+
 
 ---
 
@@ -342,6 +359,188 @@ Completed benchmark runs are stored locally in SQLite and shown in the integrate
 This phase is a local prototype: authentication, encryption at rest, retention controls, and multi-user access are not included.
 
 
+---
+
+# Phase 4.4.5 — AI Governance Dashboard & Risk Management
+
+## Overview
+
+Phase 4.4.5 introduces an integrated AI Governance and Risk Management Workspace within the Streamlit application.
+
+The workspace enables users to register multiple AI systems, assess governance controls, calculate governance maturity, classify governance risk, maintain a governance risk register, and generate executive-level reports.
+
+Governance records are maintained separately from the existing security benchmark history.
+
+## Key Capabilities
+
+### 1. AI System Registration
+- Register multiple AI systems.
+- Record system name and business purpose.
+- Retrieve previously registered AI systems.
+- Select and switch between registered systems.
+- Maintain persistent system records using SQLite.
+
+### 2. Governance Control Assessment
+
+The assessment engine provides six structured governance controls:
+
+| Control ID | Governance Domain |
+|---|---|
+| GOV-01 | AI System Inventory |
+| GOV-02 | Data Privacy and Protection |
+| GOV-03 | Transparency and Explainability |
+| GOV-04 | Human Oversight |
+| GOV-05 | Risk Management |
+| GOV-06 | Audit and Documentation |
+
+Each control supports:
+- PASS
+- FAIL
+- NOT_APPLICABLE
+- Comments and observations
+- Evidence references
+
+All six controls must be submitted exactly once for an assessment.
+
+### 3. Governance Maturity Scoring
+
+The project calculates a governance maturity score from 1 to 5 based on the proportion of passed applicable controls.
+
+| Pass rate | Maturity score |
+|---|---:|
+| 0% | 1.0 |
+| 1–25% | 2.0 |
+| 26–50% | 3.0 |
+| 51–75% | 4.0 |
+| 76–100% | 5.0 |
+
+Not-applicable controls are excluded from the denominator.
+
+### 4. Governance Risk Classification
+
+The assessment engine classifies governance risk using the failed-control proportion.
+
+| Failed-control rate | Risk level |
+|---|---|
+| Below 25% | LOW |
+| 25–49% | MEDIUM |
+| 50–74% | HIGH |
+| 75–100% | CRITICAL |
+
+These are project-defined screening thresholds, not regulatory risk classifications.
+
+### 5. Governance Dashboard
+
+The dashboard provides:
+- Total governance assessments.
+- Number of AI systems assessed.
+- Average governance maturity.
+- Failed governance controls.
+- Governance risk distribution.
+- Total and active governance risks.
+- Critical and high open risks.
+- Risk status and severity distribution.
+- Frequently failed governance controls.
+- Assessment history and detailed assessment reports.
+
+### 6. Governance Risk Register
+
+The risk register supports:
+- Linking risks to governance assessments.
+- Recording governance risks.
+- Tracking risk severity and lifecycle status.
+- Maintaining accountable owners.
+- Recording mitigation actions.
+- Updating risk status.
+
+### 7. Governance Framework Mapping
+
+The framework mapping module provides control references to:
+
+- NIST AI Risk Management Framework (AI RMF)
+- ISO/IEC 42001
+- ISO/IEC 23894
+- EU AI Act (where applicable)
+
+Framework mapping is informational and does not imply certification or regulatory compliance.
+
+### 8. Executive Reporting and Exports
+
+The reporting capabilities include:
+
+- Individual governance assessment reports.
+- Portfolio-level governance executive reports.
+- JSON assessment export.
+- Assessment CSV export.
+- Portfolio CSV export.
+- Individual assessment PDF.
+- Portfolio executive PDF.
+
+## Governance Architecture
+
+```mermaid
+flowchart TD
+    A["Streamlit Application"] --> B["AI Governance Workspace"]
+    B --> C["AI System Registration"]
+    B --> D["Governance Assessment Engine"]
+    C --> E["Governance SQLite Store"]
+    D --> F["Maturity Scoring"]
+    D --> G["Risk Classification"]
+    F --> E
+    G --> E
+    E --> H["Governance Analytics"]
+    E --> I["Governance Risk Register"]
+    H --> J["Governance Dashboard"]
+    I --> J
+    J --> K["Executive Reporting"]
+    K --> L["JSON / CSV / PDF Exports"]
+    M["Framework Mapping"] --> J
+```
+
+## Governance Modules
+
+| Module | Responsibility |
+|---|---|
+| `governance_engine.py` | Governance controls, assessment validation, maturity scoring, risk classification |
+| `governance_store.py` | SQLite persistence, AI system registration, assessments, risks and approvals |
+| `governance_analytics.py` | Dashboard metrics, risk distribution, maturity trends and assessment reports |
+| `governance_framework_mapping.py` | Governance control-to-framework mapping |
+| `executive_reporting.py` | Assessment and portfolio-level executive reporting and exports |
+
+## Database Separation
+
+The application maintains separate SQLite storage responsibilities for:
+
+- Security benchmark history.
+- AI governance systems, assessments, and risk records.
+
+This keeps governance records logically separate from security benchmark scoring.
+
+## Validation
+
+The Phase 4.4.5 implementation was manually verified through the Streamlit application.
+
+Verified workflows include:
+- Multiple AI system registration and selection.
+- Governance control assessment.
+- Assessment persistence.
+- Governance dashboard.
+- Governance risk register association.
+- Individual and portfolio reporting.
+- JSON and PDF exports.
+
+The complete automated regression suite passed with 191 tests at the recorded checkpoint.
+
+## Implementation Limitations
+
+- Maturity and risk classifications use project-defined scoring rules.
+- Framework mappings are references, not compliance determinations.
+- Governance assessments depend on user-provided control responses and evidence references.
+- The SQLite implementation is a local prototype and does not provide enterprise multi-user access controls or a complete audit infrastructure.
+- Executive reports summarize recorded assessment information; they do not constitute independent assurance.
+
+
+
 
 ---
 
@@ -428,7 +627,22 @@ Run the complete regression suite from the project root:
 python -m pytest -q
 ```
 
-The `v1.4.2 / Phase 4.3.2` development checkpoint was reported with **58 tests passing** in the project workflow. Test results can vary if files, dependencies, or the environment change; rerun the suite on your checkout and use the output from that run as the current result.
+The Phase 4.4.5 development checkpoint completed with **191 automated tests passing**.
+
+Latest recorded validation:
+
+```text
+191 passed in 2.95s
+```
+
+Python compilation was also verified:
+
+```powershell
+python -m py_compile .\app.py
+```
+
+Always execute the test suite on the current checkout to confirm the latest result.
+
 
 For more detail:
 
