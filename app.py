@@ -1,6 +1,10 @@
 import pandas as pd
 import streamlit as st
 
+from executive_reporting import (
+    build_portfolio_executive_report,
+    export_portfolio_pdf,
+)
 from llm_client import get_config, get_provider_status
 from redteam import run_benchmark, summarize_results
 from security_validation import summarize_security_posture
@@ -303,6 +307,36 @@ with st.expander("🏛️ AI Governance & Risk Management Workspace", expanded=F
                                 mime="application/json",
                                 key="download_governance_report",
                             )
+
+                            st.divider()
+                            st.markdown("**Portfolio-level executive reporting**")
+                            st.caption(
+                                "Generate a consolidated PDF covering recorded "
+                                "AI governance assessments and portfolio risks."
+                            )
+
+                            portfolio_report = build_portfolio_executive_report(
+                                limit=1000
+                            )
+
+                            if portfolio_report.get("total_assessments", 0) > 0:
+                                portfolio_pdf = export_portfolio_pdf(
+                                    portfolio_report
+                                )
+
+                                st.download_button(
+                                    "⬇ Download Portfolio Executive Report (PDF)",
+                                    data=portfolio_pdf,
+                                    file_name="ai_governance_portfolio_executive_report.pdf",
+                                    mime="application/pdf",
+                                    key="download_governance_portfolio_pdf",
+                                )
+                            else:
+                                st.info(
+                                    "No governance assessments are available "
+                                    "for the portfolio report."
+                                )
+
 
         except Exception as exc:
             st.error(f"Could not load governance dashboard: {exc}")
